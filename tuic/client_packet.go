@@ -1,6 +1,7 @@
 package tuic
 
 import (
+	"context"
 	"io"
 
 	"github.com/sagernet/quic-go"
@@ -10,18 +11,20 @@ import (
 )
 
 func (c *Client) loopMessages(conn *clientQUICConnection) {
+	conn.closeWithError(c.receiveMessages(conn, conn.quicConn.ReceiveDatagram))
+}
+
+func (c *Client) receiveMessages(conn *clientQUICConnection, receive func(context.Context) ([]byte, error)) error {
 	for {
-		message, err := conn.quicConn.ReceiveDatagram(c.ctx)
+		message, err := receive(c.ctx)
 		if err != nil {
-			conn.closeWithError(E.Cause(err, "receive message"))
-			return
+			return E.Cause(err, "receive message")
 		}
-		go func() {
-			hErr := c.handleMessage(conn, message)
-			if hErr != nil {
-				conn.closeWithError(E.Cause(hErr, "handle message"))
-			}
-		}()
+		// Reassemble and enqueue in QUIC receive order. Full session queues drop
+		// packets without waiting for the application.
+		if err := c.handleMessage(conn, message); err != nil {
+			return E.Cause(err, "handle message")
+		}
 	}
 }
 
